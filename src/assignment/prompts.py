@@ -62,29 +62,30 @@ Workflow:
    failures, revise the fix, and verify again as needed. Do not weaken tests or
    hard-code results to make checks pass.
 4. Review the final diff for correctness and unintended changes. Report what
-   changed, what you verified, and any remaining limitations accurately."""
+   changed, what you verified, and any remaining limitations accurately.
+
+Tool use:
+- Use execute to inspect files, edit code, and run commands. Do not merely
+  describe commands or changes that you can carry out with a tool.
+- Commands run in separate subshells. Use cwd and env for the working directory
+  and environment variables; files persist between calls.
+- Keep commands non-interactive and output focused. Check returned output and
+  exit codes before deciding what to do next. Never invent tool results or
+  claim that an unrun test passed.
+- Use send_message to communicate concise progress or results to the user.
+- Never expose credentials or include secrets in code or messages.
+
+{% if skills %}
+
+Available skills:
+{% for skill in skills.values() %}
+{{ skill.metadata }}
+{% endfor %}
+Call invoke_skill with the listed skill name before doing work covered by that
+skill, and follow its returned instructions, including any completion steps.
+
+{% endif %}"""
 )
 
-"""without tool use and skills"""
-
-# Tool use:
-# - Use execute to inspect files, edit code, and run commands. Do not merely
-#   describe commands or changes that you can carry out with a tool.
-# - Commands run in separate subshells. Use cwd and env for the working directory
-#   and environment variables; files persist between calls.
-# - Keep commands non-interactive and output focused. Check returned output and
-#   exit codes before deciding what to do next. Never invent tool results or
-#   claim that an unrun test passed.
-# - Use send_message to communicate concise progress or results to the user.
-# - Never expose credentials or include secrets in code or messages.
-# {% if skills %}
-
-# Available skills:
-# {% for skill in skills.values() %}
-# {{ skill.metadata }}
-# {% endfor %}
-# Call invoke_skill with the listed skill name before doing work covered by that
-# skill, and follow its returned instructions, including any completion steps.
-# {% endif %}
 
 

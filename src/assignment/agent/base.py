@@ -16,6 +16,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from openai import OpenAI
+import yaml
 
 from assignment.env import Environment
 from assignment.agent.tools import INVOKE_SKILL_TOOL
@@ -135,9 +136,6 @@ class Agent:
         self.system_prompt: str = ""
         self.task_prompt: str = ""
 
-        # history message, to maintain agent state as it takes actions and observes the results
-        self.history: list[dict[str, Any]] = []
-
         self.api_prompts: list[list[dict[str, Any]]] = []
         self.api_responses: list[dict[str, Any]] = []
         self.compaction_events: list[dict[str, Any]] = []
@@ -155,6 +153,8 @@ class Agent:
 
         # TODO(1.1.a): Add machinery to maintain agent state as it takes actions
         # and observes the results.
+        # history message, to maintain agent state as it takes actions and observes the results
+        self.history: list[dict[str, Any]] = []
 
     def load_skills(self, skills_path: Path) -> dict[str, dict[str, str]]:
         """Load the skill folders exposed to this agent."""
@@ -167,7 +167,61 @@ class Agent:
         # ``content`` of the skill file for ``invoke_skill``. Reject duplicate
         # names and malformed or missing frontmatter with a clear
         # ``ValueError``.
-        raise NotImplementedError
+        if not skills_path.exists():
+            raise ValueError(f"Skills path does not exist: {skills_path}")
+        if not skills_path.is_dir():
+            raise ValueError(f"Skills path is not a directory: {skills_path}")
+
+        skills: dict[str, dict[str, str]] = {}
+        for skill_dir in sorted(skills_path.iterdir(), key=lambda path: path.name):
+            if not skill_dir.is_dir():
+                continue
+
+            skill_files = list(skill_dir.glob("SKILL.md"))
+            if not skill_files:
+                raise ValueError(f"Skill directory has no SKILL.md: {skill_dir}")
+            if len(skill_files) != 1:
+                raise ValueError(f"Skill directory must contain one SKILL.md: {skill_dir}")
+
+            skill_file = skill_files[0]
+            text = skill_file.read_text(encoding="utf-8")
+            lines = text.splitlines(keepends=True)
+            if not lines or lines[0].strip() != "---":
+                raise ValueError(f"Missing YAML frontmatter in {skill_file}")
+
+            closing_index = next(
+                (i for i in range(1, len(lines)) if lines[i].strip() == "---"),
+                None,
+            )
+            if closing_index is None:
+                raise ValueError(f"Unterminated YAML frontmatter in {skill_file}")
+
+            frontmatter_text = "".join(lines[1:closing_index])
+            try:
+                frontmatter = yaml.safe_load(frontmatter_text)
+            except yaml.YAMLError as exc:
+                raise ValueError(f"Malformed YAML frontmatter in {skill_file}: {exc}") from exc
+            if not isinstance(frontmatter, dict):
+                raise ValueError(f"Malformed YAML frontmatter in {skill_file}")
+
+            name = frontmatter.get("name")
+            description = frontmatter.get("description")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError(f"Missing or invalid 'name' in {skill_file}")
+            name = name.strip()
+            if name in skills:
+                raise ValueError(f"Duplicate skill name: {name}")
+            if not isinstance(description, str) or not description.strip():
+                raise ValueError(f"Missing or invalid 'description' in {skill_file}")
+
+            skills[name] = {
+                "metadata": f"{name}: {description.strip()}",
+                "content": text,
+            }
+
+        return skills
+
+
 
     def query_language_model(self) -> dict[str, Any]:
         """Send one tool-enabled Chat Completions request and normalize it."""
@@ -184,7 +238,7 @@ class Agent:
                 model=self.model,
                 messages=messages,
                 tools=self.tools,
-                reasoning_effort="medium",
+                reasoning_effort="xhigh",
                 max_completion_tokens=4096,
             )
         except Exception as exc:
@@ -213,6 +267,7 @@ class Agent:
                 "the loop should preserve the response and continue",
                 flush=True,
             )
+        self.history.append(message)
         return message
 
     def process_response(self, response: Any) -> dict[str, Any]:
@@ -345,24 +400,27 @@ class Agent:
             # `step_limit`, raise `StepLimitError`.
 
             while not self.finished:
-                if self.steps_taken > self.step_limit:
+                if self.steps_taken >= self.step_limit:
                     raise StepLimitError
 
                 # act
                 resp = self.query_language_model()
+                tool_calls = resp.get("tool_calls", [])
 
-                # obs
-                observed = self.execute_tool_calls(resp.get("tool_calls", []))
-
-                # update history
-                self.history.append(*observed)
+                # observe
+                if tool_calls:
+                    # execute tool calls and get observations
+                    observed = self.execute_tool_calls(tool_calls)
+                    # update history
+                    self.history.append(*observed)
+                
 
 
             # TODO(2.2) Call `maybe_compact_context()` before each new action
             # request in your shared loop. It already estimates active tokens
             # and handles the threshold, and tracks compaction events for
             # logging.
-            
+
         finally:
             # This block is provided infrastructure. Do not modify it: a
             # trajectory is required even when a run fails.

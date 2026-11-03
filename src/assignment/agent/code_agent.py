@@ -9,6 +9,7 @@ from assignment.agent.base import (
     DEFAULT_COMPACTION_KEEP_RECENT_STEPS,
     DEFAULT_COMPACTION_MAX_TOKENS,
     Agent,
+    format_tool_output
 )
 from assignment.agent.tools import EXECUTE_TOOL, SEND_MESSAGE_TOOL
 from assignment.env import Environment
@@ -60,6 +61,7 @@ class CodeAgent(Agent):
             release=self.env.release,
             system=self.env.system,
             version=self.env.version,
+            skills=self.skills,
         )
         self.task_prompt = task
 
@@ -78,10 +80,10 @@ class CodeAgent(Agent):
         # observations relayed to the agent instead of exceptions.
         resp: list[dict[str, str]] = []
         for tool_call in tool_calls:
-            tool_call_id = str(tool_call.get("tool_call_id", ""))
-            tool_call_name = tool_call.get("name", "")
-            tool_call_content = tool_call.get("content")
-            tool_call_arguments = tool_call.get("arguments")
+            tool_call_id = str(tool_call.get("id", ""))
+            tool_call_func = tool_call.get("function", {})
+            tool_call_name = tool_call_func.get("name", "")
+            tool_call_arguments = tool_call_func.get("arguments")
 
             if isinstance(tool_call_arguments, str):
                 try:
@@ -95,17 +97,39 @@ class CodeAgent(Agent):
 
             if tool_call_arguments is None:
                 content = "Error: malformed tool arguments (expected valid JSON)."
-            elif tool_call_name == EXECUTE_TOOL["name"]:
-                content = self.env.execute(
+            elif tool_call_name == EXECUTE_TOOL["function"]["name"]:
+                exec_result = self.env.execute(
                     tool_call_arguments.get("command", ""),
                     timeout=tool_call_arguments.get("timeout"),
                 )
-            elif tool_call_name == SEND_MESSAGE_TOOL["name"]:
-                message = tool_call_arguments.get("message", "")
+                content = format_tool_output(exec_result)
+
+            elif tool_call_name == SEND_MESSAGE_TOOL["function"]["name"]:
+                message = tool_call_arguments.get("summary", "")
                 self.submitted_patch = message
                 content = "Message sent successfully."
+                self.finished = True
+
+            elif tool_call_name == "invoke_skill":
+                if self.skills:
+                    skill_name = tool_call_arguments.get("name", "")
+                    skill = self.skills.get(skill_name)
+                    if skill:
+                        content = skill["content"]
+                    else:
+                        content = f"Error: unknown skill '{skill_name}'."
+                else:
+                    content = "Error: no skills are available to this agent."
             else:
                 content = f"Error: unknown tool '{tool_call_name}'."
+
+            resp.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tool_call_id,
+                    "content": str(content),
+                }
+            )
 
         return resp
 
