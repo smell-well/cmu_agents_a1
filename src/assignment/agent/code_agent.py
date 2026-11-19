@@ -102,7 +102,13 @@ class CodeAgent(Agent):
                     tool_call_arguments.get("command", ""),
                     timeout=tool_call_arguments.get("timeout"),
                 )
-                content = format_tool_output(exec_result)
+                # `output` already holds stdout followed by stderr; sending the
+                # separate streams too would repeat the same text to the model.
+                content = format_tool_output({
+                    key: exec_result[key]
+                    for key in ("output", "returncode", "exception_info")
+                    if key in exec_result
+                })
 
             elif tool_call_name == SEND_MESSAGE_TOOL["function"]["name"]:
                 message = tool_call_arguments.get("summary", "")
