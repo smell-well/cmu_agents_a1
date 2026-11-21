@@ -67,7 +67,23 @@ def _play_move(client: httpx.Client, arguments: str) -> str:
     # for the agent to address. Cover malformed JSON arguments, arguments
     # that are not an object, a missing or non-string fen, a non-string move,
     # a position or move the server rejects, and a transport failure.
-    raise NotImplementedError
+    try:
+        args = json.loads(arguments)
+    except (json.JSONDecodeError, TypeError) as exc:
+        return f"<chess_error>Arguments must be valid JSON: {exc}</chess_error>"
+    if not isinstance(args, dict):
+        return '<chess_error>Arguments must be a JSON object like {"move": "e2e4"}.</chess_error>'
+    move = args.get("move")
+    if not isinstance(move, str) or not move.strip():
+        return "<chess_error>`move` must be a non-empty UCI string, e.g. e2e4.</chess_error>"
+
+    try:
+        state = _request_state(client, "POST", "/api/move", json={"move": move.strip()})
+    except ValueError as exc:                       # 服务器拒绝了这步棋（4xx）
+        return f"<chess_error>Move {move!r} was rejected: {exc}</chess_error>"
+    except (httpx.HTTPError, RuntimeError) as exc:  # 网络错误 / 响应不是 JSON
+        return f"<chess_error>Chess server request failed: {exc}</chess_error>"
+    return json.dumps(state)
 
 
 def _run_python(env: Any, port: int, arguments: str) -> str:

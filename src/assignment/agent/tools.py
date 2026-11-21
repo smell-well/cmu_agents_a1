@@ -133,7 +133,39 @@ INVOKE_SKILL_TOOL = {
 # TODO(3.1.a): Define an OpenAI function-tool schema named ``play_move``.
 # It must accept exactly one required string argument named ``move``, explain
 # that moves use UCI notation (for example e2e4), and reject extra arguments.
-PLAY_MOVE_TOOL: dict = {}
+PLAY_MOVE_TOOL: dict = {
+    "type": "function",
+    "function": {
+        "name": "play_move",
+        "description": (
+            "Play one move as White in the live chess game and return the new "
+            "state, including Black's reply and the next legal moves.\n"
+            "\n"
+            "The move changes the real game and cannot be undone, so play "
+            "exactly one move per call and pick it from the current "
+            "`legal_moves`. An illegal or malformed move is reported back as "
+            "an error and the position is left unchanged."
+        ),
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "move": {
+                    "type": "string",
+                    "description": (
+                        "The move in UCI notation: the from-square followed by "
+                        "the to-square, e.g. `e2e4` or `g1f3`. Add the promotion "
+                        "piece in lowercase when a pawn promotes, e.g. `e7e8q`. "
+                        "Castling is written as the king's move, e.g. `e1g1`. "
+                        "Do not use SAN such as `Nf3` or `O-O`."
+                    ),
+                },
+            },
+            "required": ["move"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 # TODO(3.3): Define the `simulate_move` tool, like the `play_move` tool.
 SIMULATE_MOVE_TOOL: dict = {}

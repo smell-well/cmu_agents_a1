@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -107,7 +107,7 @@ class ChessAgent(Agent):
         )
 
         # TODO(Part 3): Register the play_move tool schema from tools.py.
-
+        self.tools.append(PLAY_MOVE_TOOL)
         if programmatic_tools:
             self.tools.append(RUN_PYTHON_TOOL)
 
@@ -153,6 +153,17 @@ class ChessAgent(Agent):
             f"{self.format_state(initial_state)}"
         )
 
+        # 标记本轮是否移动
+        self._moved_this_turn = False
+
+        # 工具名 -> 处理函数
+        self._tool_handlers: dict[str, Callable[[str], str]] = {
+            "play_move": self._handle_play_move,
+            # 3.3: "simulate_move": self._handle_simulate_move,
+            # 3.4: "run_python":    self._handle_run_python,
+            # 3.5: "invoke_skill":  self._handle_invoke_skill,
+        }
+
     def format_state(self, state: dict[str, Any]) -> str:
         """Format a state according to this run's observation condition."""
 
@@ -174,7 +185,65 @@ class ChessAgent(Agent):
         # 4. Link every observation to its call with tool_call_id.
         # 5. Turn malformed, unknown, rejected, or extra parallel calls into
         #    recoverable <chess_error> observations instead of crashing.
+        resp: list[dict[str, str]] = []
+        registered = {tool["function"]["name"] for tool in self.tools}
+        self._moved_this_turn = False
+
+        for tool_call in tool_calls:
+            tool_call_id = str(tool_call.get("id", ""))
+            tool_call_func = tool_call.get("function", {})
+            tool_call_name = tool_call_func.get("name", "")
+            tool_call_arguments = tool_call_func.get("arguments") or ""
+
+            if isinstance(tool_call_arguments, str):
+                pass
+            elif isinstance(tool_call_arguments, dict):
+                tool_call_arguments = json.dumps(tool_call_arguments)
+            else:
+                tool_call_arguments = None
+
+            content = ""
+            if tool_call_arguments is None:
+                content = "<chess_error>Error: malformed tool arguments (expected valid JSON).</chess_error>"
+            else:
+                handler = self._tool_handlers.get(tool_call_name)
+                
+                if tool_call_name not in registered or handler is None:
+                    available = ", ".join(sorted(registered))
+                    content = f"<chess_error>Unknown tool {tool_call_name!r}. Available tools: {available}.</chess_error>"
+                else:
+                    try:
+                        content = handler(tool_call_arguments)
+                    except Exception as exc:       # 兜底：handler 出现意外也不能让整个 run 崩掉
+                        content = f"<chess_error>{tool_call_name} failed unexpectedly: {exc}</chess_error>"
+
+            resp.append({
+                "role": "tool",
+                "tool_call_id": tool_call_id,
+                "content": str(content),
+            })
+
 
         # TODO(Part 3.3-4): add cases for simulate_move and run_python, with
         # linked observations and recoverable errors, just like the old tool.
-        raise NotImplementedError
+        return resp
+
+    def _handle_play_move(self, move: str) -> str:
+        """handle the play_move tool call, update last_state and finished, and return the observation."""
+
+        if self.finished:
+            return "<chess_error>Error: game is already over; no more moves can be played.</chess_error>"
+
+        if self._moved_this_turn:
+            return ("<chess_error>Only one move can be played per turn, so this call was "
+                    "skipped. Read the new position and call play_move again.</chess_error>")
+
+        result = _play_move(self.chess_client, move)
+        if result.startswith("<chess_error>"):
+            return result
+
+        state = json.loads(result)
+        self._moved_this_turn = True
+        self.last_state = state
+        self.finished = bool(state.get("game_over"))
+        return self.format_state(state)
