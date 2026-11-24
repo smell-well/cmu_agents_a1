@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from openai import OpenAI
+import httpx
+from openai import DefaultHttpxClient, OpenAI
 import yaml
 
 from assignment.env import Environment
@@ -56,6 +57,29 @@ secrets.
 
 Output only Markdown bullets, under 350 words, starting with "- Objective:".
 No preamble and no tool calls."""
+
+
+def _log_failed_model_response(response: httpx.Response) -> None:
+    """Print every failed model request, including ones the SDK then retries."""
+
+    if response.status_code < 400:
+        return
+    response.read()
+    request = response.request
+    body = response.text
+    if len(body) > 2000:
+        body = f"{body[:2000]}... [{len(body) - 2000} more chars]"
+    try:
+        elapsed = f"{response.elapsed.total_seconds():.1f}s"
+    except RuntimeError:
+        elapsed = "?"
+    print(
+        f"[api] {request.method} {request.url} -> HTTP {response.status_code} "
+        f"{response.reason_phrase} after {elapsed}\n"
+        f"[api] response headers: {dict(response.headers)}\n"
+        f"[api] response body: {body}",
+        flush=True,
+    )
 
 
 class StepLimitError(Exception):
@@ -126,6 +150,11 @@ class Agent:
             api_key=api_key,
             base_url=base_url,
             max_retries=max_retries,
+            # DefaultHttpxClient keeps the SDK's own timeouts; the hook prints
+            # each error response (e.g. a 502) before the SDK retries it.
+            http_client=DefaultHttpxClient(
+                event_hooks={"response": [_log_failed_model_response]}
+            ),
         )
 
         self.logs_save_path = logs_save_path
@@ -266,7 +295,7 @@ class Agent:
                 model=self.model,
                 messages=messages,
                 tools=self.tools,
-                reasoning_effort="xhigh",
+                reasoning_effort="medium",
                 max_completion_tokens=4096,
             )
         except Exception as exc:
