@@ -168,7 +168,92 @@ PLAY_MOVE_TOOL: dict = {
 }
 
 # TODO(3.3): Define the `simulate_move` tool, like the `play_move` tool.
-SIMULATE_MOVE_TOOL: dict = {}
+SIMULATE_MOVE_TOOL: dict = {
+    "type": "function",
+    "function": {
+        "name": "simulate_move",
+        "description": (
+            "Inspect a chess position, or preview the result of one move, "
+            "WITHOUT changing the live game.\n"
+            "\n"
+            "Pass only `fen` (and `move: null`) to get that position's turn, "
+            "pieces, legal moves and terminal status. Pass `fen` plus a UCI "
+            "`move` to get the position after exactly that one ply; the move "
+            "may be for either side, whichever is to move in the FEN. Chain "
+            "calls by feeding the returned `fen` back in to look further ahead. "
+            "Nothing is played: use `play_move` to actually move. Repetition "
+            "draws cannot be detected because a FEN has no move history."
+        ),
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "fen": {
+                    "type": "string",
+                    "description": (
+                        "A complete FEN with all six fields, e.g. "
+                        "`rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1`. "
+                        "Copy it from a chess state or a previous simulate_move result."
+                    ),
+                },
+                "move": {
+                    "type": ["string", "null"],
+                    "description": (
+                        "The move to simulate in UCI notation, e.g. `e2e4`, or "
+                        "`e7e8q` for a promotion. Use null to only inspect the "
+                        "position. Do not use SAN such as `Nf3`."
+                    ),
+                },
+            },
+            "required": ["fen", "move"],
+            "additionalProperties": False,
+        },
+    },
+}
 
-# TODO()
-RUN_PYTHON_TOOL: dict = {}
+# TODO(3.4): Define the `run_python` tool. The model passes one Python
+# snippet that can call simulate_move and play_move as plain functions.
+RUN_PYTHON_TOOL: dict = {
+    "type": "function",
+    "function": {
+        "name": "run_python",
+        "description": (
+            "Run a Python snippet in a sandbox next to the chess server, to "
+            "search for a move with code instead of one tool call at a time.\n"
+            "\n"
+            "Two functions are predefined and can be called directly:\n"
+            "- `simulate_move(fen, move=None) -> dict`: inspect a position, or "
+            "preview one ply, without changing the live game. Returns `fen`, "
+            "`squares`, `turn`, `legal_moves`, `in_check`, and terminal fields "
+            "such as `game_over`, `winner` and `result`.\n"
+            "- `play_move(move) -> dict`: play one White move in the live game "
+            "and return the new state after Black replies. This cannot be "
+            "undone: call it at most once per snippet, after the search.\n"
+            "A failed call (bad FEN, illegal move) raises RuntimeError at that "
+            "line.\n"
+            "\n"
+            "Only printed output comes back: `print` what you need. The result "
+            "is JSON with `stdout`, `stderr` and `error` (the exception, if the "
+            "snippet raised). Each call starts a fresh process, so variables do "
+            "not carry over between calls; copy the current FEN into the code. "
+            "A snippet that runs longer than about three minutes is stopped."
+        ),
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "description": (
+                        "Complete Python source to execute, e.g. "
+                        "`s = simulate_move(fen)` followed by a search over "
+                        "`s['legal_moves']` and a final `play_move(best)`. "
+                        "Do not redefine simulate_move or play_move."
+                    ),
+                },
+            },
+            "required": ["code"],
+            "additionalProperties": False,
+        },
+    },
+}

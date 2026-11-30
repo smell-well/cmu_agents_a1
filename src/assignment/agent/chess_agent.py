@@ -108,6 +108,7 @@ class ChessAgent(Agent):
 
         # TODO(Part 3): Register the play_move tool schema from tools.py.
         self.tools.append(PLAY_MOVE_TOOL)
+        self.tools.append(SIMULATE_MOVE_TOOL)
         if programmatic_tools:
             self.tools.append(RUN_PYTHON_TOOL)
 
@@ -159,9 +160,9 @@ class ChessAgent(Agent):
         # 工具名 -> 处理函数
         self._tool_handlers: dict[str, Callable[[str], str]] = {
             "play_move": self._handle_play_move,
-            # 3.3: "simulate_move": self._handle_simulate_move,
-            # 3.4: "run_python":    self._handle_run_python,
-            # 3.5: "invoke_skill":  self._handle_invoke_skill,
+            "simulate_move": self._handle_simulate_move,
+            "run_python":    self._handle_run_python,
+            "invoke_skill":  self._handle_invoke_skill,
         }
 
     def format_state(self, state: dict[str, Any]) -> str:
@@ -247,3 +248,40 @@ class ChessAgent(Agent):
         self.last_state = state
         self.finished = bool(state.get("game_over"))
         return self.format_state(state)
+
+    def _handle_simulate_move(self, arguments: str) -> str:
+        """handle the simulate_move tool call and return the observation.
+
+        Simulation is stateless: it never touches last_state, finished or
+        _moved_this_turn, so the model can call it any number of times in one
+        turn (and even after the game is over) before or after play_move.
+        """
+
+        # 成功时原样返回 JSON（作业要求，run_python 里的代码也要解析它）；
+        # 失败时 _simulate_move 已经包成 <chess_error>
+        return _simulate_move(self.chess_client, arguments)
+
+    def _handle_run_python(self, arguments: str) -> str:
+        raw_result = _run_python(self.env, self.python_sandbox_port, arguments)
+
+        # update latest state
+        try:
+            self.last_state = _game_state(self.chess_client)
+            self.finished = bool(self.last_state.get("game_over"))
+            state_text = self.format_state(self.last_state)
+        except Exception as exc:
+            state_text = f"<chess_error>Could not re-read the board after the snippet: {exc}</chess_error>"
+
+        result = (
+            "<run_python_result>\n"
+            + raw_result
+            + "\n</run_python_result>\n"
+            + state_text
+        )
+        return result
+
+    def _handle_invoke_skill(self, arguments: str) -> str:
+        """handle the invoke_skill tool call and return the skill's content."""
+
+        # 解析参数、查找 skill、出错时返回 <chess_error>，都在 _invoke_skill 里完成
+        return _invoke_skill(self.skills, arguments)
